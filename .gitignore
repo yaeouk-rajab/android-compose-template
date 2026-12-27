@@ -10,3 +10,6 @@
 app/build/
 app/schemas/
 *.hprof
+*.p12
+*.jks
+*.keystore
