@@ -46,6 +46,32 @@ _A real capture: the app's first screen on an API 34 Android emulator, produced 
 You need JDK 17 and the Android SDK (compileSdk 37). After changing dependencies, regenerate the lockfile with
 `./gradlew :app:dependencies --write-locks`.
 
+## Releasing
+
+Releases are signed by `.github/workflows/release.yml`. It needs a PKCS12
+keystore with the alias `release`, stored in two repository secrets. Create it
+once, outside the repository:
+
+```bash
+keytool -genkeypair -keystore release.p12 -storetype PKCS12 -alias release \
+  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Your Name"
+base64 -w0 release.p12 | gh secret set ANDROID_KEYSTORE_BASE64
+gh secret set ANDROID_KEYSTORE_PASSWORD
+```
+
+Keep a backup of the keystore and its password: without them, installed copies
+of the app cannot be updated.
+
+Run the workflow by hand from the Actions tab to build, sign and test without
+publishing. To release, push a tag `vX.Y.Z` (or `vX.Y.Z-rc.N`) on a commit of
+`main` after Android CI has passed there. The version name and code come from
+the tag. The GitHub Release holds the signed APK and AAB with checksums and
+build provenance:
+
+```bash
+gh attestation verify <file>.apk --repo <owner>/<repository>
+```
+
 ## Known issue: osv-scanner exemptions are empty
 
 `osv-scanner.toml` ships with no exemptions. At the time this template was created the committed lockfile

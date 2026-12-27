@@ -47,6 +47,26 @@ jobs:
       - name: Assemble debug APK
         run: ./gradlew assembleDebug --no-daemon
 
+      # The release build and its signing setup, with a key that exists only for
+      # this run, so a broken release shows up before a tag is pushed.
+      - name: Assemble a signed release APK with a throwaway key
+        run: |
+          ANDROID_KEYSTORE_PASSWORD="$(openssl rand -hex 16)"
+          export ANDROID_KEYSTORE_PASSWORD
+          export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/throwaway.p12"
+          keytool -genkeypair -keystore "$ANDROID_KEYSTORE_FILE" -storetype PKCS12 -alias release \
+            -keyalg RSA -keysize 2048 -validity 1 -dname CN=ci -storepass:env ANDROID_KEYSTORE_PASSWORD
+          ./gradlew assembleRelease --no-daemon
+          "$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)" verify app/build/outputs/apk/release/app-release.apk
+
+      - name: Keep the release APK for the emulator job
+        uses: actions/upload-artifact@v7
+        with:
+          name: throwaway-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v7
@@ -61,6 +81,7 @@ jobs:
   instrumented-tests:
     # Must render as "instrumented-tests (30)" — see the note on lint-and-test above.
     name: instrumented-tests (${{ matrix.api-level }})
+    needs: lint-and-test
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -91,6 +112,11 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: throwaway-release-apk
+          path: release-apk
+
       - name: Run instrumented tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -100,7 +126,11 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: ./gradlew connectedDebugAndroidTest --no-daemon
+          # Each line runs on its own. The last two install and launch the release APK.
+          script: |
+            ./gradlew connectedDebugAndroidTest --no-daemon
+            adb uninstall com.example.starterapp || true
+            .github/scripts/release-smoke-test.sh release-apk/app-release.apk com.example.starterapp 0.1.0
 
       - name: Upload instrumented test reports
         if: always()
